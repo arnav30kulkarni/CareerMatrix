@@ -13,8 +13,21 @@ const schema = z.object({
   JWT_TTL_HOURS: z.coerce.number().int().positive().default(168),
   /** Comma-separated list of origins allowed to call the API with cookies. */
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
-  /** Set when running behind a reverse proxy so rate limits see the real client IP. */
-  TRUST_PROXY: boolish.default(false),
+  /**
+   * Set when running behind reverse proxies so rate limits see the real client IP.
+   * true = 1 proxy; a number = that many proxies (e.g. 2 for Vercel -> Render).
+   */
+  TRUST_PROXY: z
+    .string()
+    .default('false')
+    .transform((v, ctx) => {
+      if (v === 'true') return 1;
+      if (v === 'false' || v === '0') return 0;
+      const n = Number(v);
+      if (Number.isInteger(n) && n > 0 && n < 10) return n;
+      ctx.addIssue({ code: 'custom', message: 'TRUST_PROXY must be true, false or a number of proxies (1-9)' });
+      return z.NEVER;
+    }),
   COOKIE_SECURE: boolish.optional(),
   /** Gemini API key for AI reports (free tier works). Leave empty to turn the AI report off. */
   GEMINI_API_KEY: z.string().trim().optional(),

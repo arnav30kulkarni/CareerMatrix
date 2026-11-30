@@ -1,0 +1,36 @@
+# Render blueprint for the Career Matrix API (frontend is on Vercel, database on Neon).
+# In Render: New > Blueprint > pick this repo. Values marked sync:false are asked for once.
+services:
+  - type: web
+    name: career-matrix-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Requests arrive via Vercel's proxy and then Render's, so trust two hops
+      # to read the student's real IP for rate limits.
+      - key: TRUST_PROXY
+        value: "2"
+      - key: JWT_SECRET
+        generateValue: true
+      # Neon "pooled" connection string (host contains -pooler).
+      - key: DATABASE_URL
+        sync: false
+      # Neon "direct" connection string, used only for migrations on deploy.
+      - key: DIRECT_DATABASE_URL
+        sync: false
+      # Your Vercel URL, e.g. https://career-matrix.vercel.app
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        value: gemini-3.8-flash
+      - key: AI_FALLBACK_MODELS
+        value: gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite
