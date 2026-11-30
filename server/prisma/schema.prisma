@@ -1,0 +1,164 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+/// The ten assessment sections. Their display order and answer type
+/// (aptitude / likert / multiselect) live in src/domain/categories.ts.
+enum Category {
+  MATH
+  SCIENCE
+  LANGUAGE
+  COMMERCE
+  CREATIVITY
+  PERSONALITY
+  LEADERSHIP
+  EQ
+  TECHNICAL
+  INTEREST
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+}
+
+model User {
+  id           String          @id @default(uuid())
+  email        String          @unique
+  passwordHash String
+  name         String
+  role         Role            @default(STUDENT)
+  profile      StudentProfile?
+  attempts     Attempt[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+}
+
+model StudentProfile {
+  userId       String  @id
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  studentClass Int /// 10, 11 or 12
+  age          Int?
+  gender       String?
+  school       String?
+}
+
+/// A batch of questions covering every section. The questions of all
+/// active sets form the question bank that each attempt draws from.
+model QuestionSet {
+  id        String     @id @default(uuid())
+  code      String     @unique
+  title     String
+  isActive  Boolean    @default(true)
+  questions Question[]
+  attempts  Attempt[]
+  createdAt DateTime   @default(now())
+}
+
+model Question {
+  id           String        @id @default(uuid())
+  setId        String
+  set          QuestionSet   @relation(fields: [setId], references: [id], onDelete: Cascade)
+  category     Category
+  position     Int
+  text         String
+  /// Likert only: agreement counts against the trait (e.g. "I prefer working alone").
+  reverse      Boolean       @default(false)
+  options      Option[]
+  attemptItems AttemptItem[]
+
+  @@unique([setId, category, position])
+}
+
+model Option {
+  id         String   @id @default(uuid())
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  position   Int
+  text       String
+  /// Aptitude only. Never sent to the client.
+  isCorrect  Boolean  @default(false)
+  /// Interest only: score dimensions this choice boosts. Never sent to the client.
+  tags       String[] @default([])
+
+  @@unique([questionId, position])
+}
+
+model Attempt {
+  id                String        @id @default(uuid())
+  userId            String
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Only set on attempts made before questions were drawn from the whole
+  /// bank. New attempts draw from every active set, so this is null.
+  setId             String?
+  set               QuestionSet?  @relation(fields: [setId], references: [id], onDelete: Restrict)
+  status            AttemptStatus @default(IN_PROGRESS)
+  /// Number of sections fully answered, in order. A student can only open
+  /// sections up to this index, so sections cannot be skipped.
+  sectionsCompleted Int           @default(0)
+  items             AttemptItem[]
+  result            Result?
+  startedAt         DateTime      @default(now())
+  submittedAt       DateTime?
+
+  @@index([userId, status])
+}
+
+/// One question as it appears in one attempt: its shuffled position,
+/// its shuffled option order, and the student's answer.
+model AttemptItem {
+  attemptId         String
+  attempt           Attempt   @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId        String
+  question          Question  @relation(fields: [questionId], references: [id], onDelete: Restrict)
+  category          Category
+  position          Int
+  optionOrder       String[]  @default([])
+  selectedOptionIds String[]  @default([])
+  likertValue       Int?
+  answeredAt        DateTime?
+
+  @@id([attemptId, questionId])
+  @@index([attemptId, category, position])
+}
+
+/// Scores are frozen at submit time so the dashboard and PDF can be
+/// rebuilt later even if careers or weights change.
+model Result {
+  attemptId       String   @id
+  attempt         Attempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  dims            Json
+  overall         Int
+  extroversion    Int
+  personalityType String
+  stream          Json
+  streamAffinity  Json
+  careers         Json
+  createdAt       DateTime @default(now())
+}
+
+model Career {
+  id          String   @id @default(uuid())
+  slug        String   @unique
+  name        String
+  /// Dimension key -> weight between 0 and 1.
+  weights     Json
+  skills      String[]
+  courses     String[]
+  futureScope String
+  salary      String
+  growth      String
+  isActive    Boolean  @default(true)
+}

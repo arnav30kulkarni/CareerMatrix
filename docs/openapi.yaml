@@ -1,0 +1,1001 @@
+openapi: 3.1.0
+info:
+  title: Career Matrix API
+  version: 0.1.0
+  summary: Career assessment for Class 10–12 students.
+  description: |
+    REST API behind Career Matrix. Students register, take a 10-section
+    assessment and receive a scored career report.
+
+    **Authentication.** `register` and `login` set an httpOnly cookie named
+    `cm_token` holding a JWT. Browsers send it automatically. Other clients can
+    send the same token as `Authorization: Bearer <token>`.
+
+    **Errors.** Every error response has the same shape:
+    `{ "error": { "code": "SOME_CODE", "message": "Readable text", "details": ... } }`.
+    `code` is stable and safe to branch on. `message` is meant for people.
+
+    **Assessment rules.** Every question is mandatory. Sections unlock in order,
+    so a section can only be saved once every earlier section is complete.
+    Submitting requires all sections to be complete.
+servers:
+  - url: http://localhost:8080
+    description: Docker Compose (nginx forwards /api to the API)
+  - url: http://localhost:4000
+    description: API run directly (npm run dev)
+tags:
+  - name: Health
+    description: Liveness and database check
+  - name: Auth
+    description: Accounts and sessions
+  - name: Attempts
+    description: Taking an assessment
+  - name: Results
+    description: Finished reports
+  - name: Admin
+    description: Question sets (batches of the question bank) and students (admin role only)
+
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Health check
+      description: Returns ok when the API is up and the database answers.
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, const: ok }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ---------------------------------------------------------------- Auth
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Create a student account
+      description: Creates the account, logs the student in and sets the `cm_token` cookie.
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Account created and logged in
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/AuthCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409':
+          description: '`EMAIL_TAKEN`: an account with this email already exists.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Logged in
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/AuthCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401':
+          description: '`INVALID_CREDENTIALS`: email or password is incorrect.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out
+      description: Clears the auth cookie. Safe to call when not logged in.
+      operationId: logout
+      security: []
+      responses:
+        '204': { description: Logged out }
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      operationId: getMe
+      responses:
+        '200':
+          description: The logged-in user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  # ------------------------------------------------------------ Attempts
+  /api/attempts:
+    post:
+      tags: [Attempts]
+      summary: Start or resume an assessment
+      description: |
+        Returns the student's in-progress attempt if there is one (200).
+        Otherwise it starts a new attempt (201) by drawing random questions for
+        every section from the question bank (all active sets): 5 per section,
+        6 for Personality and 1 for Career interest. Questions the student
+        hasn't seen before are drawn first. Question and option order are
+        shuffled. A student has at most one attempt in progress.
+      operationId: startAttempt
+      responses:
+        '200':
+          description: Existing in-progress attempt resumed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttemptResponse' }
+        '201':
+          description: New attempt started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttemptResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: '`NO_QUESTION_SETS`: no active question set is available.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/attempts/current:
+    get:
+      tags: [Attempts]
+      summary: Current in-progress attempt
+      operationId: getCurrentAttempt
+      responses:
+        '200':
+          description: The in-progress attempt, or `null` if there isn't one
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attempt]
+                properties:
+                  attempt:
+                    oneOf:
+                      - $ref: '#/components/schemas/Attempt'
+                      - type: 'null'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/attempts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/AttemptId'
+    get:
+      tags: [Attempts]
+      summary: Get an attempt
+      description: |
+        Sections with their shuffled questions and saved answers. Questions in
+        sections the student hasn't reached yet are omitted (`locked: true`,
+        `questions: []`). Admins can read any attempt.
+      operationId: getAttempt
+      responses:
+        '200':
+          description: The attempt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttemptResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Attempts]
+      summary: Discard an unfinished attempt
+      description: Deletes an in-progress attempt and its answers. Submitted attempts can't be deleted.
+      operationId: abandonAttempt
+      responses:
+        '204': { description: Discarded }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/attempts/{id}/sections/{index}:
+    parameters:
+      - $ref: '#/components/parameters/AttemptId'
+      - name: index
+        in: path
+        required: true
+        description: Section index, 0–9, in the order listed in `Attempt.sections`.
+        schema: { type: integer, minimum: 0, maximum: 9 }
+    put:
+      tags: [Attempts]
+      summary: Save one section
+      description: |
+        Saves every answer for one section. The request must answer **every**
+        question in the section:
+
+        - Aptitude: `optionIds` with exactly one option of that question.
+        - Likert: `value` from 1 (strongly disagree) to 5 (strongly agree).
+        - Multi-select: `optionIds` with at least one option of that question.
+
+        Saving the next unfinished section unlocks the one after it. Earlier
+        sections can be saved again to change answers until the attempt is submitted.
+      operationId: saveSection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SectionAnswersRequest' }
+            examples:
+              aptitude:
+                summary: Aptitude section
+                value:
+                  answers:
+                    - questionId: 6f1c2a0e-3c1b-4a5e-9d8f-1b2c3d4e5f60
+                      optionIds: [0b7e5c1a-9f2d-4e3b-8a1c-2d3e4f5a6b7c]
+              likert:
+                summary: Likert section
+                value:
+                  answers:
+                    - questionId: 6f1c2a0e-3c1b-4a5e-9d8f-1b2c3d4e5f61
+                      value: 4
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [progress]
+                properties:
+                  progress: { $ref: '#/components/schemas/SectionProgress' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            - `SECTION_LOCKED`: an earlier section isn't finished. `details.nextSection` is the section to finish first.
+            - `ALREADY_SUBMITTED`: the attempt is submitted and can't change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                locked:
+                  value:
+                    error:
+                      code: SECTION_LOCKED
+                      message: Finish Section 1 (Mathematics aptitude) before moving on.
+                      details: { nextSection: 0 }
+        '422':
+          description: '`INCOMPLETE_SECTION`: some questions are missing or invalid. `details.problems` lists each one.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncompleteSectionError' }
+
+  /api/attempts/{id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/AttemptId'
+    post:
+      tags: [Attempts]
+      summary: Submit and score
+      description: |
+        Scores a fully answered attempt and saves the result as a snapshot.
+        Calling it again on a submitted attempt returns the same result.
+      operationId: submitAttempt
+      responses:
+        '200':
+          description: The scored result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResultResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`INCOMPLETE_ATTEMPT`: not every section is complete. `details.nextSection` says where to continue.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: '`NO_CAREERS`: career data hasn''t been seeded.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ------------------------------------------------------------- Results
+  /api/results:
+    get:
+      tags: [Results]
+      summary: My past results
+      description: Submitted attempts, newest first.
+      operationId: listResults
+      responses:
+        '200':
+          description: Result summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/ResultSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/results/{attemptId}:
+    parameters:
+      - name: attemptId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Results]
+      summary: Get one result
+      description: Full data for the dashboard and PDF. Students can read their own results; admins can read any.
+      operationId: getResult
+      responses:
+        '200':
+          description: The result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResultResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # --------------------------------------------------------------- Admin
+  /api/admin/question-sets:
+    get:
+      tags: [Admin]
+      summary: List question sets
+      operationId: listQuestionSets
+      responses:
+        '200':
+          description: All question sets, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [questionSets]
+                properties:
+                  questionSets:
+                    type: array
+                    items: { $ref: '#/components/schemas/QuestionSetSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin]
+      summary: Create a question set
+      description: Creates a complete, active questionnaire. It's validated against the rules in `QuestionSetInput`.
+      operationId: createQuestionSet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuestionSetInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [questionSet]
+                properties:
+                  questionSet: { $ref: '#/components/schemas/QuestionSet' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`CODE_TAKEN`: a set with this code already exists.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/question-sets/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Admin]
+      summary: Turn a question set on or off
+      description: An inactive set's questions are left out of the question bank for new attempts. At least one set must stay active.
+      operationId: updateQuestionSet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isActive]
+              additionalProperties: false
+              properties:
+                isActive: { type: boolean }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [questionSet]
+                properties:
+                  questionSet:
+                    type: object
+                    required: [id, code, title, isActive]
+                    properties:
+                      id: { type: string, format: uuid }
+                      code: { type: string }
+                      title: { type: string }
+                      isActive: { type: boolean }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`LAST_ACTIVE_SET`: this is the only active set.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /api/admin/students:
+    get:
+      tags: [Admin]
+      summary: Search students
+      operationId: listStudents
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive match on name, email or school.
+          schema: { type: string, maxLength: 100 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: A page of students, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [page, pageSize, total, students]
+                properties:
+                  page: { type: integer }
+                  pageSize: { type: integer }
+                  total: { type: integer }
+                  students:
+                    type: array
+                    items: { $ref: '#/components/schemas/StudentSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: cm_token
+      description: httpOnly JWT cookie set by register and login.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    AuthCookie:
+      description: '`cm_token=<jwt>; Path=/; HttpOnly; SameSite=Lax` (plus `Secure` in production). Expires after `JWT_TTL_HOURS` (default 168).'
+      schema: { type: string }
+
+  parameters:
+    AttemptId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    ValidationError:
+      description: '`VALIDATION_ERROR` (fields invalid) or `INVALID_JSON` (body is not JSON).'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationErrorBody' }
+    Unauthorized:
+      description: '`UNAUTHORIZED`: not logged in, or the session expired.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: '`FORBIDDEN`: the user isn''t an admin.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: '`NOT_FOUND`: it doesn''t exist, or belongs to another student.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyAttempts:
+      description: '`TOO_MANY_ATTEMPTS`: more than 20 register/login requests in 15 minutes from this IP.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: '`INTERNAL`: unexpected server error.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    # ---------------------------------------------------------- Errors
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [NOT_FOUND] }
+            message: { type: string }
+            details: {}
+    ValidationErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [VALIDATION_ERROR, INVALID_JSON] }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                required: [path, message]
+                properties:
+                  path: { type: string, examples: [password] }
+                  message: { type: string, examples: [Password must be at least 8 characters] }
+    IncompleteSectionError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code: { type: string, const: INCOMPLETE_SECTION }
+            message: { type: string }
+            details:
+              type: object
+              required: [problems]
+              properties:
+                problems:
+                  type: array
+                  items: { $ref: '#/components/schemas/AnswerProblem' }
+    AnswerProblem:
+      type: object
+      required: [questionId, reason, message]
+      properties:
+        questionId: { type: string }
+        reason:
+          type: string
+          enum: [MISSING, DUPLICATE, UNKNOWN_QUESTION, INVALID_OPTION, WRONG_SHAPE]
+        message: { type: string, examples: [This question needs an answer.] }
+
+    # ------------------------------------------------------------ Auth
+    RegisterRequest:
+      type: object
+      required: [name, email, password, studentClass]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80, examples: [Aarav Sharma] }
+        email: { type: string, format: email, maxLength: 254, description: Stored lower-case. }
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: Must contain at least one letter and one number.
+        studentClass: { type: integer, minimum: 10, maximum: 12 }
+        age: { type: integer, minimum: 10, maximum: 25 }
+        gender: { type: string, enum: [Female, Male, Other, Prefer not to say] }
+        school: { type: string, maxLength: 120 }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1, maxLength: 72 }
+    User:
+      type: object
+      required: [id, email, name, role, createdAt, profile]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { type: string, enum: [STUDENT, ADMIN] }
+        createdAt: { type: string, format: date-time }
+        profile:
+          description: '`null` for accounts created by the seed (admins).'
+          oneOf:
+            - $ref: '#/components/schemas/StudentProfile'
+            - type: 'null'
+    StudentProfile:
+      type: object
+      required: [studentClass, age, gender, school]
+      properties:
+        studentClass: { type: integer, minimum: 10, maximum: 12 }
+        age: { type: [integer, 'null'] }
+        gender: { type: [string, 'null'] }
+        school: { type: [string, 'null'] }
+    UserResponse:
+      type: object
+      required: [user]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+
+    # -------------------------------------------------------- Attempts
+    SectionKind:
+      type: string
+      enum: [APTITUDE, LIKERT, MULTISELECT]
+    Category:
+      type: string
+      enum: [MATH, SCIENCE, LANGUAGE, COMMERCE, CREATIVITY, PERSONALITY, LEADERSHIP, EQ, TECHNICAL, INTEREST]
+    Attempt:
+      type: object
+      required: [id, status, setCode, startedAt, submittedAt, sectionsCompleted, sectionCount, likertScale, sections]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [IN_PROGRESS, SUBMITTED] }
+        setCode:
+          type: [string, 'null']
+          description: Only set on attempts made before questions were drawn from the whole bank. `null` for new attempts.
+        startedAt: { type: string, format: date-time }
+        submittedAt: { type: [string, 'null'], format: date-time }
+        sectionsCompleted:
+          type: integer
+          minimum: 0
+          maximum: 10
+          description: Number of sections finished, in order. Also the index of the next section to answer.
+        sectionCount: { type: integer, const: 10 }
+        likertScale:
+          type: array
+          description: Labels for Likert values 1–5.
+          items: { type: string }
+          examples: [[Strongly disagree, Disagree, Neutral, Agree, Strongly agree]]
+        sections:
+          type: array
+          items: { $ref: '#/components/schemas/AttemptSection' }
+    AttemptSection:
+      type: object
+      required: [index, category, slug, label, group, kind, instruction, locked, complete, questionCount, questions]
+      properties:
+        index: { type: integer, minimum: 0, maximum: 9 }
+        category: { $ref: '#/components/schemas/Category' }
+        slug:
+          type: string
+          description: Short id used by the UI for colours and icons.
+          examples: [math]
+        label: { type: string, examples: [Mathematics aptitude] }
+        group: { type: string, enum: [analytical, people, self] }
+        kind: { $ref: '#/components/schemas/SectionKind' }
+        instruction: { type: string }
+        locked: { type: boolean, description: 'True for sections not reached yet. Their `questions` are empty.' }
+        complete: { type: boolean }
+        questionCount: { type: integer }
+        questions:
+          type: array
+          items: { $ref: '#/components/schemas/AttemptQuestion' }
+    AttemptQuestion:
+      type: object
+      required: [id, text, options, answer]
+      properties:
+        id: { type: string, format: uuid }
+        text: { type: string }
+        options:
+          type: array
+          description: Options in this attempt's shuffled order. Empty for Likert questions.
+          items:
+            type: object
+            required: [id, text]
+            properties:
+              id: { type: string, format: uuid }
+              text: { type: string }
+        answer:
+          description: The saved answer, or `null` if this question isn't answered yet.
+          oneOf:
+            - type: object
+              title: OptionAnswer
+              required: [optionIds]
+              properties:
+                optionIds:
+                  type: array
+                  items: { type: string, format: uuid }
+            - type: object
+              title: LikertAnswer
+              required: [value]
+              properties:
+                value: { type: integer, minimum: 1, maximum: 5 }
+            - type: 'null'
+    AttemptResponse:
+      type: object
+      required: [attempt]
+      properties:
+        attempt: { $ref: '#/components/schemas/Attempt' }
+    SectionAnswersRequest:
+      type: object
+      required: [answers]
+      properties:
+        answers:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items:
+            type: object
+            required: [questionId]
+            properties:
+              questionId: { type: string, format: uuid }
+              optionIds:
+                type: array
+                maxItems: 12
+                description: Aptitude and multi-select sections only.
+                items: { type: string, format: uuid }
+              value:
+                type: integer
+                minimum: 1
+                maximum: 5
+                description: Likert sections only.
+    SectionProgress:
+      type: object
+      required: [sectionsCompleted, sectionCount, nextSection, readyToSubmit]
+      properties:
+        sectionsCompleted: { type: integer }
+        sectionCount: { type: integer }
+        nextSection:
+          type: [integer, 'null']
+          description: Index of the next section to answer, or `null` when all are done.
+        readyToSubmit: { type: boolean }
+
+    # --------------------------------------------------------- Results
+    DimensionScore:
+      type: object
+      required: [key, label, subject, score]
+      properties:
+        key:
+          type: string
+          enum: [math, science, communication, business, creativity, leadership, emotionalIntelligence, technical, social, logical]
+        label: { type: string, examples: [Logical reasoning] }
+        subject: { type: string, description: Section slug whose colour the UI uses. }
+        score: { type: integer, minimum: 0, maximum: 100 }
+    StreamPick:
+      type: object
+      required: [key, label, value, reason]
+      properties:
+        key: { type: string, enum: [science, commerce, arts, vocational] }
+        label: { type: string, examples: [Science (PCM)] }
+        value: { type: integer, minimum: 0, maximum: 100 }
+        reason: { type: string }
+    RankedCareer:
+      type: object
+      required: [slug, name, match, topSubject, why, skills, courses, futureScope, salary, growth]
+      properties:
+        slug: { type: string, examples: [software-engineer] }
+        name: { type: string, examples: [Software engineer] }
+        match: { type: integer, minimum: 0, maximum: 100, description: Weighted match percentage. }
+        topSubject: { type: string, description: Section slug of the strongest contributing dimension. }
+        why: { type: string }
+        skills: { type: array, items: { type: string } }
+        courses: { type: array, items: { type: string } }
+        futureScope: { type: string }
+        salary: { type: string }
+        growth: { type: string }
+    Result:
+      type: object
+      required: [attemptId, submittedAt, setCode, student, overall, personalityType, extroversion, scores, strengths, growthAreas, stream, streamAffinity, careers]
+      properties:
+        attemptId: { type: string, format: uuid }
+        submittedAt: { type: string, format: date-time }
+        setCode: { type: [string, 'null'] }
+        student:
+          type: object
+          required: [name, studentClass, age, gender, school]
+          properties:
+            name: { type: string }
+            studentClass: { type: [integer, 'null'] }
+            age: { type: [integer, 'null'] }
+            gender: { type: [string, 'null'] }
+            school: { type: [string, 'null'] }
+        overall: { type: integer, minimum: 0, maximum: 100 }
+        personalityType: { type: string, enum: [Introvert, Ambivert, Extrovert] }
+        extroversion: { type: integer, minimum: 0, maximum: 100 }
+        scores:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { $ref: '#/components/schemas/DimensionScore' }
+        strengths:
+          type: array
+          description: Top three dimensions.
+          items: { $ref: '#/components/schemas/DimensionScore' }
+        growthAreas:
+          type: array
+          description: Bottom three dimensions, lowest first.
+          items: { $ref: '#/components/schemas/DimensionScore' }
+        stream: { $ref: '#/components/schemas/StreamPick' }
+        streamAffinity:
+          type: object
+          required: [science, commerce, arts, vocational]
+          properties:
+            science: { type: integer }
+            commerce: { type: integer }
+            arts: { type: integer }
+            vocational: { type: integer }
+        careers:
+          type: array
+          description: Top careers, best match first (up to 10).
+          items: { $ref: '#/components/schemas/RankedCareer' }
+    ResultResponse:
+      type: object
+      required: [result]
+      properties:
+        result: { $ref: '#/components/schemas/Result' }
+    ResultSummary:
+      type: object
+      required: [attemptId, submittedAt, overall, stream, topCareer]
+      properties:
+        attemptId: { type: string, format: uuid }
+        submittedAt: { type: string, format: date-time }
+        overall: { type: [integer, 'null'] }
+        stream: { type: [string, 'null'], examples: [Commerce] }
+        topCareer: { type: [string, 'null'], examples: [Chartered accountant] }
+
+    # ----------------------------------------------------------- Admin
+    QuestionSet:
+      type: object
+      required: [id, code, title, isActive, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        isActive: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    QuestionSetSummary:
+      allOf:
+        - $ref: '#/components/schemas/QuestionSet'
+        - type: object
+          required: [questionCount, timesServed]
+          properties:
+            questionCount: { type: integer }
+            timesServed: { type: integer, description: How many times this set's questions have been drawn into attempts. }
+    AptitudeQuestionInput:
+      type: object
+      required: [text, options, correct]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 500 }
+        options:
+          type: array
+          minItems: 2
+          maxItems: 6
+          description: Must be distinct (case-insensitive).
+          items: { type: string, minLength: 1, maxLength: 500 }
+        correct: { type: integer, minimum: 0, description: Index of the correct option. }
+    LikertQuestionInput:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 500 }
+        reverse:
+          type: boolean
+          default: false
+          description: True when agreeing counts against the trait (e.g. "I prefer working alone").
+    InterestQuestionInput:
+      type: object
+      required: [text, options]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 500 }
+        options:
+          type: array
+          minItems: 2
+          maxItems: 12
+          items:
+            type: object
+            required: [text, tags]
+            properties:
+              text: { type: string, minLength: 1, maxLength: 500 }
+              tags:
+                type: array
+                minItems: 1
+                maxItems: 4
+                description: Dimensions this choice boosts by 6 points each.
+                items:
+                  type: string
+                  enum: [math, science, communication, business, creativity, leadership, emotionalIntelligence, technical, social, logical]
+    QuestionSetInput:
+      type: object
+      required: [code, title, sections]
+      properties:
+        code: { type: string, pattern: '^[A-Z0-9_]{2,32}$', examples: [SET_C] }
+        title: { type: string, minLength: 1, maxLength: 120 }
+        sections:
+          type: object
+          required: [MATH, SCIENCE, LANGUAGE, COMMERCE, CREATIVITY, PERSONALITY, LEADERSHIP, EQ, TECHNICAL, INTEREST]
+          properties:
+            MATH: { $ref: '#/components/schemas/AptitudeSection' }
+            SCIENCE: { $ref: '#/components/schemas/AptitudeSection' }
+            LANGUAGE: { $ref: '#/components/schemas/AptitudeSection' }
+            COMMERCE: { $ref: '#/components/schemas/AptitudeSection' }
+            CREATIVITY: { $ref: '#/components/schemas/LikertSection' }
+            PERSONALITY: { $ref: '#/components/schemas/LikertSection' }
+            LEADERSHIP: { $ref: '#/components/schemas/LikertSection' }
+            EQ: { $ref: '#/components/schemas/LikertSection' }
+            TECHNICAL: { $ref: '#/components/schemas/LikertSection' }
+            INTEREST:
+              type: array
+              minItems: 1
+              maxItems: 1
+              items: { $ref: '#/components/schemas/InterestQuestionInput' }
+    AptitudeSection:
+      type: array
+      minItems: 3
+      maxItems: 15
+      items: { $ref: '#/components/schemas/AptitudeQuestionInput' }
+    LikertSection:
+      type: array
+      minItems: 3
+      maxItems: 15
+      items: { $ref: '#/components/schemas/LikertQuestionInput' }
+    StudentSummary:
+      type: object
+      required: [id, name, email, createdAt, profile, completedAssessments, latest]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        createdAt: { type: string, format: date-time }
+        profile:
+          oneOf:
+            - type: object
+              required: [studentClass, school]
+              properties:
+                studentClass: { type: integer }
+                school: { type: [string, 'null'] }
+            - type: 'null'
+        completedAssessments: { type: integer }
+        latest:
+          description: Most recent submitted result, or `null`.
+          oneOf:
+            - type: object
+              required: [attemptId, submittedAt, overall, personalityType]
+              properties:
+                attemptId: { type: string, format: uuid }
+                submittedAt: { type: [string, 'null'], format: date-time }
+                overall: { type: [integer, 'null'] }
+                personalityType: { type: [string, 'null'] }
+            - type: 'null'
