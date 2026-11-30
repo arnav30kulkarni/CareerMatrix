@@ -16,6 +16,11 @@ const schema = z.object({
   /** Set when running behind a reverse proxy so rate limits see the real client IP. */
   TRUST_PROXY: boolish.default(false),
   COOKIE_SECURE: boolish.optional(),
+  /** Gemini API key for AI reports (free tier works). Leave empty to turn the AI report off. */
+  GEMINI_API_KEY: z.string().trim().optional(),
+  AI_MODEL: z.string().trim().min(1).default('gemini-3.8-flash'),
+  /** Tried in order when the main model is overloaded or out of quota (comma-separated). */
+  AI_FALLBACK_MODELS: z.string().default('gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite'),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -29,4 +34,9 @@ export const env = {
   ...parsed.data,
   clientOrigins: parsed.data.CLIENT_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean),
   cookieSecure: parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production',
+  geminiApiKey: parsed.data.GEMINI_API_KEY || null,
+  aiModels: [
+    parsed.data.AI_MODEL,
+    ...parsed.data.AI_FALLBACK_MODELS.split(',').map((m) => m.trim()).filter((m) => m && m !== parsed.data.AI_MODEL),
+  ],
 };

@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from './api/client';
 import type { Attempt, Result } from './api/types';
 import { Assessment } from './components/Assessment';
 import { AuthModal, type AuthMode } from './components/AuthModal';
+import { Calculating } from './components/Calculating';
 import { Dashboard } from './components/Dashboard';
 import { Icon } from './components/Icon';
 import { Instructions } from './components/Instructions';
 import { Landing } from './components/Landing';
 import { Reports } from './components/Reports';
 import { Topbar } from './components/Topbar';
+import { Backdrop, ease } from './components/ui';
 import { useAuth } from './lib/auth';
 import { useTheme } from './lib/theme';
 
@@ -30,6 +33,15 @@ interface AuthModalState {
 const errorMessage = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Cross-fade + lift between screens. */
+function Page({ children }: { children: ReactNode }) {
+  return (
+    <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.4, ease }}>
+      {children}
+    </motion.div>
+  );
+}
+
 export function App() {
   const { user, loading, logout } = useAuth();
   const { theme, toggle } = useTheme();
@@ -45,7 +57,6 @@ export function App() {
     window.scrollTo({ top: 0 });
   }, []);
 
-  // Look for an unfinished assessment whenever the landing page shows for a logged-in student.
   useEffect(() => {
     if (!user) {
       setInProgress(null);
@@ -62,7 +73,6 @@ export function App() {
     };
   }, [user, view.name]);
 
-  /** Runs `action` now if logged in, otherwise after the login pop-up succeeds. */
   function withAuth(action: () => void, reason?: string, mode: AuthMode = 'register') {
     if (user) action();
     else setAuthModal({ mode, reason, then: action });
@@ -93,7 +103,7 @@ export function App() {
   async function submit(attemptId: string) {
     go({ name: 'calculating', attemptId });
     try {
-      const [{ result }] = await Promise.all([api.submit(attemptId), delay(1200)]);
+      const [{ result }] = await Promise.all([api.submit(attemptId), delay(2400)]);
       setInProgress(null);
       go({ name: 'dashboard', result, fromReports: false });
     } catch (e) {
@@ -112,8 +122,13 @@ export function App() {
     go({ name: 'landing' });
   }
 
+  const needsAccount = !loading && !user && (view.name === 'instructions' || view.name === 'reports');
+  const pageKey =
+    view.name === 'assessment' ? `assessment-${view.attempt.id}` : view.name === 'dashboard' ? `dash-${view.result.attemptId}` : view.name;
+
   return (
-    <>
+    <MotionConfig reducedMotion="user">
+      <Backdrop />
       <Topbar
         theme={theme}
         onToggleTheme={toggle}
@@ -121,101 +136,65 @@ export function App() {
         onReports={() => withAuth(() => go({ name: 'reports' }), 'Log in to see your previous reports.', 'login')}
         onLogin={() => setAuthModal({ mode: 'login' })}
         onLogout={handleLogout}
-        reportsActive={view.name === 'reports' || (view.name === 'dashboard' && view.fromReports)}
+        active={view.name === 'landing' ? 'home' : view.name === 'reports' || (view.name === 'dashboard' && view.fromReports) ? 'reports' : 'other'}
       />
 
       <main className="shell">
-        {view.name === 'landing' && (
-          <Landing
-            inProgress={inProgress}
-            onBegin={() =>
-              withAuth(() => go({ name: 'instructions' }), 'Create a free account so your answers and report are saved.')
-            }
-            onResume={() => inProgress && resume(inProgress)}
-          />
-        )}
-
-        {view.name === 'instructions' && user && (
-          <Instructions
-            name={user.name}
-            starting={starting}
-            error={startError}
-            onBack={() => go({ name: 'landing' })}
-            onStart={startAssessment}
-          />
-        )}
-
-        {view.name === 'assessment' && (
-          <Assessment
-            key={view.attempt.id}
-            attempt={view.attempt}
-            onAttemptChange={(attempt) => setView({ name: 'assessment', attempt })}
-            onFinished={() => submit(view.attempt.id)}
-            onExit={() => go({ name: 'instructions' })}
-          />
-        )}
-
-        {view.name === 'calculating' && (
-          <div className="calc-wrap screen">
-            {view.error ? (
-              <>
-                <div className="alert alert-error" role="alert">
-                  <Icon name="alert" />
-                  <span>{view.error}</span>
-                </div>
-                <div style={{ display: 'flex', gap: 12 }}>
-                  <button type="button" className="btn" onClick={() => go({ name: 'landing' })}>Back home</button>
-                  <button type="button" className="btn btn-primary" onClick={() => submit(view.attemptId)}>Try again</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="spinner" />
-                <h3 style={{ fontSize: 20 }}>Mapping your profile…</h3>
-                <p style={{ color: 'var(--ink-soft)', fontSize: 14 }}>
-                  Weighing your aptitude, personality and interests against career patterns.
-                </p>
-              </>
-            )}
-          </div>
-        )}
-
-        {view.name === 'dashboard' && (
-          <Dashboard
-            result={view.result}
-            theme={theme}
-            onBackToReports={view.fromReports ? () => go({ name: 'reports' }) : undefined}
-            onRetake={() => go({ name: 'instructions' })}
-          />
-        )}
-
-        {view.name === 'reports' && user && (
-          <Reports onOpen={openReport} onResume={resume} onStart={() => go({ name: 'instructions' })} />
-        )}
-
-        {/* Signed out while on a page that needs an account. */}
-        {!loading && !user && (view.name === 'instructions' || view.name === 'reports') && (
-          <div className="panel empty" style={{ marginTop: 48 }}>
-            <h3>Please log in</h3>
-            <p>You need an account to continue.</p>
-            <button type="button" className="btn btn-primary" onClick={() => setAuthModal({ mode: 'login' })}>Log in</button>
-          </div>
-        )}
+        <AnimatePresence mode="wait">
+          <Page key={needsAccount ? 'login-needed' : pageKey}>
+            {needsAccount ? (
+              <div className="card empty" style={{ marginTop: 64 }}>
+                <div className="ico"><Icon name="lock" /></div>
+                <h3>Please log in</h3>
+                <p>You need an account to continue.</p>
+                <button type="button" className="btn btn-primary" onClick={() => setAuthModal({ mode: 'login' })}>Log in</button>
+              </div>
+            ) : view.name === 'landing' ? (
+              <Landing
+                inProgress={inProgress}
+                onBegin={() => withAuth(() => go({ name: 'instructions' }), 'Create a free account so your answers and report are saved.')}
+                onResume={() => inProgress && resume(inProgress)}
+              />
+            ) : view.name === 'instructions' && user ? (
+              <Instructions name={user.name} starting={starting} error={startError} onBack={() => go({ name: 'landing' })} onStart={startAssessment} />
+            ) : view.name === 'assessment' ? (
+              <Assessment
+                attempt={view.attempt}
+                onAttemptChange={(attempt) => setView({ name: 'assessment', attempt })}
+                onFinished={() => submit(view.attempt.id)}
+                onExit={() => go({ name: 'instructions' })}
+              />
+            ) : view.name === 'calculating' ? (
+              <Calculating error={view.error} onRetry={() => submit(view.attemptId)} onHome={() => go({ name: 'landing' })} />
+            ) : view.name === 'dashboard' ? (
+              <Dashboard
+                result={view.result}
+                onBackToReports={view.fromReports ? () => go({ name: 'reports' }) : undefined}
+                onRetake={() => go({ name: 'instructions' })}
+              />
+            ) : view.name === 'reports' && user ? (
+              <Reports onOpen={openReport} onResume={resume} onStart={() => go({ name: 'instructions' })} />
+            ) : null}
+          </Page>
+        </AnimatePresence>
       </main>
 
-      {authModal && (
-        <AuthModal
-          mode={authModal.mode}
-          reason={authModal.reason}
-          onModeChange={(mode) => setAuthModal({ ...authModal, mode })}
-          onClose={() => setAuthModal(null)}
-          onSuccess={() => {
-            const then = authModal.then;
-            setAuthModal(null);
-            then?.();
-          }}
-        />
-      )}
-    </>
+      <AnimatePresence>
+        {authModal && (
+          <AuthModal
+            key="auth"
+            mode={authModal.mode}
+            reason={authModal.reason}
+            onModeChange={(mode) => setAuthModal({ ...authModal, mode })}
+            onClose={() => setAuthModal(null)}
+            onSuccess={() => {
+              const then = authModal.then;
+              setAuthModal(null);
+              then?.();
+            }}
+          />
+        )}
+      </AnimatePresence>
+    </MotionConfig>
   );
 }

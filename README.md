@@ -1,6 +1,6 @@
 # Career Matrix
 
-A career assessment platform for Class 10–12 students. Students answer ten short sections covering aptitude, personality, interests and skills. The platform scores them across ten dimensions, recommends a stream (Science, Commerce, Arts, Vocational) and ranks careers that fit their profile. Every result is saved to the student's account and can be downloaded as a PDF report.
+A career assessment platform for Class 10–12 students. Students answer ten short sections covering aptitude, personality, interests and skills. The platform scores them across ten dimensions, recommends a stream (Science, Commerce, Arts, Vocational) and ranks careers that fit their profile. Every result is saved to the student's account, can be explained in an AI-written report (Google Gemini), and can be downloaded as a PDF.
 
 ## Contents
 
@@ -30,10 +30,11 @@ A career assessment platform for Class 10–12 students. Students answer ten sho
 - A 10-section assessment: four aptitude sections with right answers, five agree/disagree (Likert) sections, and one multi-select interest section.
 - Every question is mandatory. "Next" stays blocked until the section is complete, and unanswered questions are highlighted.
 - Answers save after every section, so students can stop and resume later.
-- A results dashboard with overall score, personality type, recommended stream, a skill radar, category bars, stream affinity and the top 10 careers with courses, salary ranges and growth paths.
-- A downloadable PDF report.
+- A results dashboard with an animated overall score, personality type, recommended stream, ranked skill and stream meters, and the top 10 careers with courses, salary ranges and growth paths.
+- An **AI career report** written by Google Gemini on request: a plain-language summary, strengths, growth areas with tips, advice for the top careers and a three-stage plan. It's saved with the result, so it's only generated once.
+- A downloadable PDF report, including the AI report when one exists.
 - A "My reports" page listing every past result and any unfinished assessment.
-- Light and dark themes. The theme follows the system setting until the student picks one.
+- A modern, animated interface (Motion) with a true-black dark mode and a light mode. The theme follows the system setting until the student picks one, and animations are reduced for students who turn on reduced motion.
 
 **For admins**
 - Add questions to the bank in batches ("question sets") through the API. Each set is validated before it's saved.
@@ -50,7 +51,8 @@ A career assessment platform for Class 10–12 students. Students answer ten sho
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19, TypeScript, Vite, Chart.js (`react-chartjs-2`), jsPDF |
+| Frontend | React 19, TypeScript, Vite, Motion (animations), jsPDF |
+| AI | Google Gemini API via `@google/genai` (JSON-schema output, validated with zod); works on the free tier |
 | Backend | Node.js 22, Express 5, TypeScript |
 | Validation | zod |
 | Database | PostgreSQL 17, Prisma ORM 7 (`@prisma/adapter-pg`) |
@@ -150,7 +152,7 @@ career_matrix/
 ├── client/                     React frontend
 │   ├── src/
 │   │   ├── api/                typed API client and response types
-│   │   ├── components/         Landing, AuthModal, Assessment, Dashboard, Reports, Topbar, Charts
+│   │   ├── components/         Landing, AuthModal, Assessment, Dashboard, AiReportPanel, Reports, Topbar, ui (shared animated pieces)
 │   │   ├── lib/                auth context, theme hook, PDF generator, section helpers
 │   │   ├── App.tsx             view state and login pop-up state
 │   │   └── styles.css          design tokens (light/dark) and styles
@@ -247,6 +249,8 @@ Root `.env` (used by Docker Compose):
 | `JWT_SECRET` | required | At least 32 characters |
 | `CLIENT_ORIGIN` | `http://localhost:8080` | Origins allowed by CORS, comma-separated |
 | `COOKIE_SECURE` | `false` | Set `true` once the app is served over HTTPS |
+| `GEMINI_API_KEY` | empty | Gemini API key for AI reports ([get one free](https://aistudio.google.com/apikey)). Leave empty to turn AI reports off |
+| `AI_MODEL` | `gemini-3.8-flash` | Gemini model used for AI reports |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | empty | Optional admin created by the seed |
 
 `server/.env` (used when running the API outside Docker):
@@ -261,6 +265,8 @@ Root `.env` (used by Docker Compose):
 | `CLIENT_ORIGIN` | `http://localhost:5173` | Origins allowed by CORS |
 | `TRUST_PROXY` | `false` | Set `true` behind a reverse proxy so rate limits see real IPs |
 | `COOKIE_SECURE` | `true` in production | Send the auth cookie over HTTPS only |
+| `GEMINI_API_KEY` | empty | Gemini API key for AI reports. Leave empty to turn them off |
+| `AI_MODEL` | `gemini-3.8-flash` | Gemini model used for AI reports |
 
 The API checks its environment on startup and exits with a clear message if anything is missing or invalid.
 
@@ -312,6 +318,8 @@ The full reference is [docs/openapi.yaml](docs/openapi.yaml) (OpenAPI 3.1). You 
 | DELETE | `/api/attempts/{id}` | Discard an unfinished assessment |
 | GET | `/api/results` | The student's past results |
 | GET | `/api/results/{attemptId}` | One full result |
+| GET | `/api/results/{attemptId}/ai-report` | The saved AI report, or whether one can be generated |
+| POST | `/api/results/{attemptId}/ai-report` | Generate the AI report (10 per hour per student) |
 | GET | `/api/admin/question-sets` | List question sets (admin) |
 | POST | `/api/admin/question-sets` | Create a question set (admin) |
 | PATCH | `/api/admin/question-sets/{id}` | Turn a set on or off (admin) |
@@ -337,6 +345,7 @@ The server enforces these rules. The frontend mirrors them for a better experien
 - `helmet` sets security headers. CORS only allows `CLIENT_ORIGIN`.
 - Students can only see their own assessments and results. Other students' IDs return 404, not 403.
 - Correct answers, interest tags and career weights never leave the server.
+- The AI report sends Gemini only the student's class and scores: no name, email or school. This matters on the free tier, where Google may use prompts to improve its products. The API key stays on the server, and generation is rate limited.
 
 ## Contributing
 

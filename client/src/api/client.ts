@@ -1,4 +1,4 @@
-import type { Attempt, Result, ResultSummary, SectionProgress, User } from './types';
+import type { AiReportState, Attempt, Result, ResultSummary, SectionProgress, User } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -58,4 +58,6 @@ export const api = {
 
   results: () => request<{ results: ResultSummary[] }>('GET', '/results'),
   result: (attemptId: string) => request<{ result: Result }>('GET', `/results/${attemptId}`),
+  aiReport: (attemptId: string) => request<{ aiReport: AiReportState }>('GET', `/results/${attemptId}/ai-report`),
+  generateAiReport: (attemptId: string) => request<{ aiReport: AiReportState }>('POST', `/results/${attemptId}/ai-report`),
 };

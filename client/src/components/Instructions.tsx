@@ -1,4 +1,6 @@
-import { Icon } from './Icon';
+import { motion } from 'motion/react';
+import { Icon, type IconName } from './Icon';
+import { ease, staggerChild, staggerParent } from './ui';
 
 interface Props {
   name: string;
@@ -8,35 +10,47 @@ interface Props {
   onStart: () => void;
 }
 
+const RULES: { icon: IconName; title: string; text: string }[] = [
+  { icon: 'target', title: '10 short sections', text: 'Aptitude, personality, interests and skills. About 15 minutes in total.' },
+  { icon: 'check', title: 'Every question needs an answer', text: 'You can move on once the whole section is answered.' },
+  { icon: 'save', title: 'Saved as you go', text: 'Answers save after each section, so you can stop and come back.' },
+  { icon: 'shuffle', title: 'No right personality', text: 'Some questions have a correct answer. For the rest, just be honest.' },
+];
+
 export function Instructions({ name, starting, error, onBack, onStart }: Props) {
   return (
-    <div className="screen" style={{ paddingTop: 48, maxWidth: 600, margin: '0 auto' }}>
-      <div className="eyebrow">Before you begin</div>
-      <h2 style={{ fontSize: 30, marginBottom: 18 }}>Hi {name.split(' ')[0]}, here's how it works</h2>
-      <div className="card">
-        {error && (
-          <div className="alert alert-error" role="alert">
-            <Icon name="alert" />
-            <span>{error}</span>
-          </div>
-        )}
-        <div style={{ display: 'grid', gap: 14, marginBottom: 26 }}>
-          <p>• There are 10 short sections covering aptitude, personality, interests and skills.</p>
-          <p>• Some questions have a right answer. Others ask how much you agree. Answer honestly, not how you think you "should."</p>
-          <p>• <strong>Every question needs an answer</strong> before you can move to the next section.</p>
-          <p>• Your answers are saved after each section, so you can stop and come back later.</p>
-          <p>• There's no pass or fail. This is about finding fit, not judging ability.</p>
-        </div>
-        <div className="nav-row">
-          <button type="button" className="btn btn-ghost" onClick={onBack}>
-            <Icon name="arrowLeft" /> Back
-          </button>
-          <button type="button" className="btn btn-primary" onClick={onStart} disabled={starting}>
-            {starting ? <span className="spinner spinner-sm" aria-hidden="true" /> : null}
-            Start assessment {!starting && <Icon name="arrowRight" />}
-          </button>
-        </div>
-      </div>
+    <div className="narrow page-top">
+      <motion.div className="page-head" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease }}>
+        <span className="eyebrow"><span className="dot" /> Before you begin</span>
+        <h1>Hi {name.split(' ')[0]}, here's how it works</h1>
+        <p>No pass or fail. This is about finding fit, not judging ability.</p>
+      </motion.div>
+
+      <motion.div className="rules" variants={staggerParent} initial="hidden" animate="show">
+        {RULES.map((r) => (
+          <motion.div key={r.title} className="rule" variants={staggerChild}>
+            <span className="ico"><Icon name={r.icon} /></span>
+            <div>
+              <b>{r.title}</b>
+              <span>{r.text}</span>
+            </div>
+          </motion.div>
+        ))}
+      </motion.div>
+
+      {error && (
+        <div className="alert" role="alert"><Icon name="alert" /><span>{error}</span></div>
+      )}
+
+      <motion.div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.4 }}>
+        <button type="button" className="btn btn-ghost" onClick={onBack}>
+          <Icon name="arrowLeft" /> Back
+        </button>
+        <motion.button type="button" className="btn btn-primary btn-lg" onClick={onStart} disabled={starting} whileTap={{ scale: 0.97 }}>
+          {starting ? <span className="spinner" aria-hidden="true" /> : null}
+          Start assessment {!starting && <span className="arrow"><Icon name="arrowRight" /></span>}
+        </motion.button>
+      </motion.div>
     </div>
   );
 }

@@ -1,27 +1,40 @@
-import { useState, type CSSProperties } from 'react';
-import type { Result } from '../api/types';
-import { formatDate } from '../lib/sections';
-import type { Theme } from '../lib/theme';
-import { CategoryBars, SkillRadar, STREAM_SLICES, StreamDoughnut } from './Charts';
-import { Icon, isIconName } from './Icon';
+import { AnimatePresence, motion } from 'motion/react';
+import { useCallback, useState } from 'react';
+import type { AiReportState, Result } from '../api/types';
+import { DIMENSION_HELP, formatDate } from '../lib/sections';
+import { AiReportPanel } from './AiReportPanel';
+import { Icon } from './Icon';
+import { CountUp, ease, Meter, Reveal, ScoreRing, SpotlightCard, staggerChild, staggerParent } from './ui';
 
 interface Props {
   result: Result;
-  theme: Theme;
-  /** Shown above the heading when opened from the reports list. */
   onBackToReports?: () => void;
   onRetake: () => void;
 }
 
-export function Dashboard({ result, theme, onBackToReports, onRetake }: Props) {
+const STREAMS = [
+  { key: 'science', label: 'Science' },
+  { key: 'commerce', label: 'Commerce' },
+  { key: 'arts', label: 'Arts / Humanities' },
+  { key: 'vocational', label: 'Vocational' },
+] as const;
+
+export function Dashboard({ result, onBackToReports, onRetake }: Props) {
   const [pdfState, setPdfState] = useState<'idle' | 'busy' | 'error'>('idle');
+  const [ai, setAi] = useState<AiReportState | null>(null);
+  const [open, setOpen] = useState<string | null>(result.careers[0]?.slug ?? null);
+  const onAiReady = useCallback((s: AiReportState) => setAi(s), []);
+
   const top = result.careers[0];
+  const ranked = [...result.scores].sort((a, b) => b.score - a.score);
+  const strengthKeys = new Set(result.strengths.map((s) => s.key));
+  const bestStream = STREAMS.reduce((a, b) => (result.streamAffinity[b.key] > result.streamAffinity[a.key] ? b : a));
 
   async function downloadPdf() {
     setPdfState('busy');
     try {
       const { generatePdf } = await import('../lib/pdf');
-      await generatePdf(result);
+      await generatePdf(result, ai?.status === 'ready' ? ai.report : null);
       setPdfState('idle');
     } catch (e) {
       console.error(e);
@@ -29,157 +42,154 @@ export function Dashboard({ result, theme, onBackToReports, onRetake }: Props) {
     }
   }
 
-  const metric = (accent: string) =>
-    ({ '--m-accent': `var(--${accent})`, '--m-accent-soft': `var(--${accent}-soft)` }) as CSSProperties;
-
   return (
-    <div className="screen" style={{ paddingTop: 36 }}>
+    <div style={{ paddingTop: 24 }}>
       {onBackToReports && (
-        <button type="button" className="btn btn-ghost" onClick={onBackToReports} style={{ marginBottom: 8, marginLeft: -8 }}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onBackToReports} style={{ marginTop: 16 }}>
           <Icon name="arrowLeft" /> All reports
         </button>
       )}
-      <div className="dash-head">
+
+      <motion.div className="card dash-hero" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, ease }}>
+        <ScoreRing value={result.overall} />
         <div>
-          <div className="eyebrow">Your results</div>
-          <h2 style={{ fontSize: 30 }}>{result.student.name}'s career profile</h2>
-          <div className="dash-meta">Assessed {formatDate(result.submittedAt, true)}</div>
-        </div>
-        <span className="stamp">
-          <Icon name="seal" /> Assessed
-        </span>
-      </div>
-
-      <div className="metric-grid">
-        <div className="metric" style={metric('teal')}>
-          <div className="label"><span className="metric-icon"><Icon name="target" /></span>Overall score</div>
-          <div className="value">{result.overall}<small>/100</small></div>
-        </div>
-        <div className="metric" style={metric('subj-personality')}>
-          <div className="label"><span className="metric-icon"><Icon name="personality" /></span>Personality</div>
-          <div className="value" style={{ fontSize: 19 }}>{result.personalityType}</div>
-        </div>
-        <div className="metric" style={metric('subj-commerce')}>
-          <div className="label"><span className="metric-icon"><Icon name="language" /></span>Best-fit stream</div>
-          <div className="value" style={{ fontSize: 17 }}>{result.stream.label}</div>
-        </div>
-        <div className="metric" style={metric('coral')}>
-          <div className="label"><span className="metric-icon"><Icon name="star" /></span>Top career match</div>
-          <div className="value" style={{ fontSize: 19 }}>{top ? `${top.match}%` : '-'}</div>
-        </div>
-      </div>
-
-      <div className="panel">
-        <h3>
-          <span className="panel-icon" style={{ background: 'var(--subj-commerce-soft)', color: 'var(--subj-commerce)' }}><Icon name="language" /></span>
-          Recommended stream
-        </h3>
-        <div className="stream-box">
-          <div className="stream-badge"><span>Best fit</span>{result.stream.label}</div>
-          <p>{result.stream.reason}</p>
-        </div>
-      </div>
-
-      <div className="two-col">
-        <div className="panel">
-          <h3>
-            <span className="panel-icon" style={{ background: 'var(--teal-soft)', color: 'var(--teal)' }}><Icon name="target" /></span>
-            Strengths & growth areas
-          </h3>
-          <p className="section-label">STRONGEST</p>
-          <div className="chip-list" style={{ marginBottom: 18 }}>
-            {result.strengths.map((s) => <span key={s.key} className="chip strength">{s.label} · {s.score}</span>)}
-          </div>
-          <p className="section-label">ROOM TO GROW</p>
-          <div className="chip-list">
-            {result.growthAreas.map((s) => <span key={s.key} className="chip weakness">{s.label} · {s.score}</span>)}
+          <span className="eyebrow"><span className="dot" /> Your results</span>
+          <h1>{result.student.name}'s career profile</h1>
+          <p className="muted">Assessed {formatDate(result.submittedAt, true)}</p>
+          <div className="dash-meta">
+            <span className="tag">{result.personalityType}</span>
+            <span className="tag">{result.stream.label}</span>
+            {result.student.studentClass && <span className="tag">Class {result.student.studentClass}</span>}
           </div>
         </div>
-        <div className="panel">
-          <h3>
-            <span className="panel-icon" style={{ background: 'var(--subj-personality-soft)', color: 'var(--subj-personality)' }}><Icon name="star" /></span>
-            Skill profile
-          </h3>
-          <div className="chart-wrap" style={{ height: 260 }}>
-            <SkillRadar key={theme} result={result} theme={theme} />
+      </motion.div>
+
+      <motion.div className="kpis" variants={staggerParent} initial="hidden" animate="show">
+        <motion.div variants={staggerChild}>
+          <SpotlightCard className="kpi" style={{ height: '100%' }}>
+            <div className="lbl"><Icon name="personality" /> Personality</div>
+            <div className="v">{result.personalityType}</div>
+            <div className="sub">Extroversion <CountUp value={result.extroversion} />/100</div>
+          </SpotlightCard>
+        </motion.div>
+        <motion.div variants={staggerChild}>
+          <SpotlightCard className="kpi" style={{ height: '100%' }}>
+            <div className="lbl"><Icon name="route" /> Best-fit stream</div>
+            <div className="v">{result.stream.label}</div>
+            <div className="sub">Affinity <CountUp value={result.stream.value} />/100</div>
+          </SpotlightCard>
+        </motion.div>
+        <motion.div variants={staggerChild}>
+          <SpotlightCard className="kpi" style={{ height: '100%' }}>
+            <div className="lbl"><Icon name="star" /> Top career match</div>
+            <div className="v">{top?.name ?? '—'}</div>
+            <div className="sub">{top ? <><CountUp value={top.match} />% match</> : null}</div>
+          </SpotlightCard>
+        </motion.div>
+      </motion.div>
+
+      <Reveal>
+        <AiReportPanel attemptId={result.attemptId} onReady={onAiReady} />
+      </Reveal>
+
+      <div className="dash-grid">
+        <Reveal>
+          <div className="card card-pad" style={{ height: '100%' }}>
+            <div className="card-head">
+              <div className="card-title"><span className="ico"><Icon name="target" /></span>Skill profile</div>
+              <span className="faint mono" style={{ fontSize: 12 }}>0–100</span>
+            </div>
+            <div className="meters" role="list" aria-label="Scores for ten dimensions, highest first">
+              {ranked.map((s, i) => (
+                <Meter key={s.key} name={s.label} value={s.score} help={DIMENSION_HELP[s.key]} dim={!strengthKeys.has(s.key)} delay={i * 0.05} />
+              ))}
+            </div>
+            <div className="legend">
+              <span><i style={{ background: 'var(--accent)' }} />Your top 3 strengths</span>
+              <span><i style={{ background: 'color-mix(in srgb, var(--accent) 45%, var(--surface-3))' }} />Other dimensions</span>
+            </div>
           </div>
+        </Reveal>
+
+        <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
+          <Reveal delay={0.05}>
+            <div className="card card-pad">
+              <div className="card-head">
+                <div className="card-title"><span className="ico"><Icon name="route" /></span>Stream affinity</div>
+              </div>
+              <div className="meters" role="list" aria-label="Affinity for each stream">
+                {STREAMS.map((s, i) => (
+                  <Meter key={s.key} name={s.label} value={result.streamAffinity[s.key]} dim={s.key !== bestStream.key} delay={i * 0.06} />
+                ))}
+              </div>
+              <p className="muted" style={{ fontSize: 13.5, marginTop: 16 }}>{result.stream.reason}</p>
+            </div>
+          </Reveal>
+
+          <Reveal delay={0.1}>
+            <div className="card card-pad">
+              <p className="sub-label">Strongest</p>
+              <div className="chips" style={{ marginBottom: 18 }}>
+                {result.strengths.map((s) => <span key={s.key} className="pill">{s.label} <b>{s.score}</b></span>)}
+              </div>
+              <p className="sub-label">Room to grow</p>
+              <div className="chips">
+                {result.growthAreas.map((s) => <span key={s.key} className="pill">{s.label} <b>{s.score}</b></span>)}
+              </div>
+            </div>
+          </Reveal>
         </div>
       </div>
 
-      <div className="panel">
-        <h3>
-          <span className="panel-icon" style={{ background: 'var(--subj-math-soft)', color: 'var(--subj-math)' }}><Icon name="math" /></span>
-          Category scores
-        </h3>
-        <div className="chart-wrap" style={{ height: 300 }}>
-          <CategoryBars key={theme} result={result} theme={theme} />
-        </div>
-      </div>
-
-      <div className="panel">
-        <h3>
-          <span className="panel-icon" style={{ background: 'var(--coral-soft)', color: 'var(--coral)' }}><Icon name="interest" /></span>
-          Stream affinity
-        </h3>
-        <div className="chart-wrap" style={{ height: 220 }}>
-          <StreamDoughnut key={theme} result={result} theme={theme} />
-        </div>
-        <div className="legend-row">
-          {STREAM_SLICES.map((s) => (
-            <span key={s.key}>
-              <span className="legend-dot" style={{ background: `var(--subj-${s.subject})` }} />
-              {s.label} {result.streamAffinity[s.key]}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      <div className="panel">
-        <h3>
-          <span className="panel-icon" style={{ background: 'var(--subj-technical-soft)', color: 'var(--subj-technical)' }}><Icon name="briefcase" /></span>
-          Top {result.careers.length} suitable careers
-        </h3>
-        {result.careers.map((c, i) => {
-          const cc = `var(--subj-${c.topSubject})`;
-          const soft = `var(--subj-${c.topSubject}-soft)`;
-          return (
-            <article key={c.slug} className="career-card" style={{ borderLeft: `4px solid ${cc}` }}>
-              <div className="career-card-head">
-                <h4>
-                  <span className="panel-icon" style={{ width: 26, height: 26, background: soft, color: cc }}>
-                    <Icon name={isIconName(c.topSubject) ? c.topSubject : 'briefcase'} />
+      <Reveal>
+        <div className="card card-pad">
+          <div className="card-head">
+            <div className="card-title"><span className="ico"><Icon name="briefcase" /></span>Top {result.careers.length} careers for you</div>
+          </div>
+          {result.careers.map((c, i) => {
+            const isOpen = open === c.slug;
+            return (
+              <div className="career" key={c.slug} data-open={isOpen}>
+                <button type="button" className="career-btn" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : c.slug)}>
+                  <span className="career-rank">#{i + 1}</span>
+                  <span>
+                    <div className="career-name">{c.name}</div>
+                    <div className="career-why">{c.why}</div>
                   </span>
-                  <span className="rank">#{i + 1}</span>
-                  {c.name}
-                </h4>
-                <span className="match-badge" style={{ background: soft, color: `var(--subj-${c.topSubject}-ink)` }}>{c.match}% match</span>
+                  <span className="career-match">
+                    <span className="mini"><motion.i style={{ width: `${c.match}%`, transformOrigin: 'left' }} initial={{ scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ duration: 0.9, ease, delay: 0.2 + i * 0.04 }} /></span>
+                    {c.match}%
+                  </span>
+                  <span className="chev"><Icon name="chevronDown" /></span>
+                </button>
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.35, ease }} style={{ overflow: 'hidden' }}>
+                      <div className="career-body">
+                        <div><div className="k">Skills you'll use</div>{c.skills.join(', ')}</div>
+                        <div><div className="k">Courses to look at</div>{c.courses.join(', ')}</div>
+                        <div><div className="k">Future scope</div>{c.futureScope}</div>
+                        <div><div className="k">Average salary (India)</div>{c.salary}</div>
+                        <div className="full"><div className="k">Growth path</div>{c.growth}</div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-              <div className="match-bar"><div className="match-bar-fill" style={{ width: `${c.match}%`, background: cc }} /></div>
-              <p className="career-why">{c.why}</p>
-              <div className="career-meta">
-                <div><div className="k">Required skills</div><div>{c.skills.join(', ')}</div></div>
-                <div><div className="k">Recommended courses</div><div>{c.courses.join(', ')}</div></div>
-                <div><div className="k">Future scope</div><div>{c.futureScope}</div></div>
-                <div><div className="k">Average salary (India)</div><div>{c.salary}</div></div>
-                <div className="full"><div className="k">Growth path</div><div>{c.growth}</div></div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      </Reveal>
 
       {pdfState === 'error' && (
-        <div className="alert alert-error" role="alert">
-          <Icon name="alert" />
-          <span>The PDF could not be created. Please try again.</span>
-        </div>
+        <div className="alert" role="alert" style={{ marginTop: 16 }}><Icon name="alert" /><span>The PDF could not be created. Please try again.</span></div>
       )}
-      <div className="footer-actions">
-        <button type="button" className="btn btn-primary" onClick={downloadPdf} disabled={pdfState === 'busy'}>
-          {pdfState === 'busy' ? <span className="spinner spinner-sm" aria-hidden="true" /> : <Icon name="download" />}
+      <div className="dash-actions">
+        <motion.button type="button" className="btn btn-primary btn-lg" onClick={downloadPdf} disabled={pdfState === 'busy'} whileTap={{ scale: 0.97 }}>
+          {pdfState === 'busy' ? <span className="spinner" aria-hidden="true" /> : <Icon name="download" />}
           Download PDF report
-        </button>
-        <button type="button" className="btn" onClick={onRetake}>
+        </motion.button>
+        <button type="button" className="btn btn-lg" onClick={onRetake}>
           <Icon name="refresh" /> Retake assessment
         </button>
       </div>

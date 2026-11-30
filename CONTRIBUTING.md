@@ -151,7 +151,9 @@ The scoring functions in `server/src/domain/scoring.ts` are pure and tested in `
 ### Change the UI
 
 - Screens are in `client/src/components/`. Which screen shows is decided by the view state in `App.tsx`.
-- Charts read colours from CSS variables at render time and re-render when the theme changes. If you add a chart, pass `theme` and `key={theme}` the same way `Dashboard.tsx` does.
+- Scores are shown as meter lists (`Meter` in `components/ui.tsx`): one hue, ranked, with the value next to each bar. Prefer them over pie or radar charts.
+- Colours: violet accent plus three section-group hues (`--g-analytical`, `--g-people`, `--g-self`), checked for colour-blind separation and contrast in both themes. Don't add new hues for data; text always uses the `--text*` tokens.
+- Animations use Motion (`motion/react`). Reuse `Reveal`, `staggerParent`/`staggerChild` and `ease` from `components/ui.tsx`, and keep them short. `MotionConfig reducedMotion="user"` in `App.tsx` respects the student's reduced-motion setting.
 - The PDF layout is in `client/src/lib/pdf.ts`. The standard PDF fonts can't draw symbols such as `₹` or `→`, so add new symbols to the `clean()` replacements there.
 
 ## Reporting bugs and security issues

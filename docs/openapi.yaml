@@ -365,6 +365,63 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/results/{attemptId}/ai-report:
+    parameters:
+      - name: attemptId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Results]
+      summary: Get the AI report
+      description: |
+        The saved AI report (`ready`), or whether one can be generated (`none`).
+        `disabled` means the server has no `GEMINI_API_KEY`.
+      operationId: getAiReport
+      responses:
+        '200':
+          description: AI report state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiReportResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Results]
+      summary: Generate the AI report
+      description: |
+        Asks Google Gemini to write a personal report from the saved scores and
+        stores it with the result. Returns the saved report if one already
+        exists, so calling it twice doesn't use quota twice. Only the student's
+        class and scores are sent (no name, email or school). Limited to 10 requests per hour per student. Can
+        take up to about a minute.
+      operationId: generateAiReport
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AiReportResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: '`TOO_MANY_AI_REPORTS`: more than 10 generations in an hour.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: '`AI_REFUSED`, `AI_INCOMPLETE`, `AI_BAD_OUTPUT` or `AI_UNAVAILABLE`: the AI call failed. Safe to retry.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: '`AI_DISABLED` (no or invalid API key) or `AI_BUSY` (the Gemini quota is used up, common on the free tier).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   # --------------------------------------------------------------- Admin
   /api/admin/question-sets:
     get:
@@ -861,6 +918,66 @@ components:
           type: array
           description: Top careers, best match first (up to 10).
           items: { $ref: '#/components/schemas/RankedCareer' }
+    AiReport:
+      type: object
+      required: [headline, summary, personality, strengths, growthAreas, streamAdvice, careers, roadmap, encouragement]
+      properties:
+        headline: { type: string }
+        summary: { type: string, description: Two paragraphs separated by a blank line. }
+        personality: { type: string }
+        strengths:
+          type: array
+          items:
+            type: object
+            required: [title, detail]
+            properties: { title: { type: string }, detail: { type: string } }
+        growthAreas:
+          type: array
+          items:
+            type: object
+            required: [title, detail, tip]
+            properties: { title: { type: string }, detail: { type: string }, tip: { type: string } }
+        streamAdvice: { type: string }
+        careers:
+          type: array
+          items:
+            type: object
+            required: [name, whyItFits, firstSteps]
+            properties:
+              name: { type: string }
+              whyItFits: { type: string }
+              firstSteps: { type: array, items: { type: string } }
+        roadmap:
+          type: array
+          items:
+            type: object
+            required: [period, actions]
+            properties:
+              period: { type: string, examples: [This month] }
+              actions: { type: array, items: { type: string } }
+        encouragement: { type: string }
+    AiReportResponse:
+      type: object
+      required: [aiReport]
+      properties:
+        aiReport:
+          oneOf:
+            - type: object
+              title: AiReportDisabled
+              required: [status]
+              properties: { status: { type: string, const: disabled } }
+            - type: object
+              title: AiReportNone
+              required: [status]
+              properties: { status: { type: string, const: none } }
+            - type: object
+              title: AiReportReady
+              required: [status, report, model, generatedAt]
+              properties:
+                status: { type: string, const: ready }
+                report: { $ref: '#/components/schemas/AiReport' }
+                model: { type: [string, 'null'], examples: [gemini-3.8-flash] }
+                generatedAt: { type: [string, 'null'], format: date-time }
     ResultResponse:
       type: object
       required: [result]

@@ -110,6 +110,23 @@ export interface ResultSummary {
   topCareer: string | null;
 }
 
+export interface AiReport {
+  headline: string;
+  summary: string;
+  personality: string;
+  strengths: { title: string; detail: string }[];
+  growthAreas: { title: string; detail: string; tip: string }[];
+  streamAdvice: string;
+  careers: { name: string; whyItFits: string; firstSteps: string[] }[];
+  roadmap: { period: string; actions: string[] }[];
+  encouragement: string;
+}
+
+export type AiReportState =
+  | { status: 'disabled' }
+  | { status: 'none' }
+  | { status: 'ready'; report: AiReport; model: string | null; generatedAt: string | null };
+
 export interface AnswerProblem {
   questionId: string;
   reason: string;

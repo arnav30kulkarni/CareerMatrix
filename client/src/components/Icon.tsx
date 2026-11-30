@@ -20,7 +20,17 @@ const ICONS = {
   user: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>`,
   alert: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>`,
   play: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><path d="M7 4.5v15l12-7.5-12-7.5Z"/></svg>`,
-  brand: `<svg viewBox="0 0 26 26" fill="none"><circle cx="13" cy="13" r="11.5" stroke="currentColor" stroke-width="1.4"/><path d="M13 6L15 11.5L20 13L15 14.5L13 20L11 14.5L6 13L11 11.5L13 6Z" fill="currentColor"/></svg>`,
+  sparkle: `<svg viewBox="0 0 24 24" ${S} stroke-width="1.8"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" ${S} stroke-width="2.6"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  chevronDown: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>`,
+  clock: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+  shield: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3Z"/><path d="M9 12l2 2 4-4"/></svg>`,
+  shuffle: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>`,
+  route: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/></svg>`,
+  lock: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>`,
+  trend: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>`,
+  save: `<svg viewBox="0 0 24 24" ${S} stroke-width="2"><path d="M5 3h11l3 3v15H5V3Z"/><path d="M8 3v5h7M8 21v-7h8v7"/></svg>`,
+  brand: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" fill="currentColor"/></svg>`,
 
   // Section icons: badges, watermarks and trail markers.
   math: `<svg viewBox="0 0 24 24" ${S} stroke-width="1.6"><path d="M3 21V3M3 21H21"/><path d="M5 17c3 0 3-10 7-10s2 6 6 6"/></svg>`,

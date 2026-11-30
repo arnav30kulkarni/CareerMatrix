@@ -146,6 +146,10 @@ model Result {
   stream          Json
   streamAffinity  Json
   careers         Json
+  /// AI-written narrative report, generated on request and stored so it's only paid for once.
+  aiReport        Json?
+  aiModel         String?
+  aiGeneratedAt   DateTime?
   createdAt       DateTime @default(now())
 }
 

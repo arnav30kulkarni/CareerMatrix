@@ -3,7 +3,7 @@
  * Ported from the prototype; loaded on demand so jsPDF isn't in the main bundle.
  */
 import { jsPDF } from 'jspdf';
-import type { Result } from '../api/types';
+import type { AiReport, Result } from '../api/types';
 
 type RGB = [number, number, number];
 
@@ -18,7 +18,7 @@ const clean = (t: unknown) =>
     .replace(/×/g, 'x')
     .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => '0123456789'['⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d)] ?? '');
 
-export async function generatePdf(result: Result): Promise<void> {
+export async function generatePdf(result: Result, ai: AiReport | null = null): Promise<void> {
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const text = (t: string | string[], x: number, y: number, opts?: Parameters<jsPDF['text']>[3]) =>
     doc.text(Array.isArray(t) ? t.map(clean) : clean(t), x, y, opts);
@@ -265,6 +265,67 @@ export async function generatePdf(result: Result): Promise<void> {
 
     y += h + 10;
   });
+
+  // ---------- AI report (when one was generated) ----------
+  if (ai) {
+    const paragraph = (t: string, size = 10, color: RGB = INK, indent = 0, style: 'normal' | 'bold' | 'italic' = 'normal') => {
+      font(style, size);
+      for (const line of split(t, W - indent)) {
+        ensure(size * 1.4);
+        font(style, size); ink(color);
+        text(line, marginX + indent, y + size);
+        y += size * 1.4;
+      }
+    };
+    const heading = (t: string) => {
+      y += 8;
+      ensure(30);
+      font('bold', 11); ink(P(4)); text(t.toUpperCase(), marginX, y + 11);
+      y += 20;
+    };
+
+    ensure(120);
+    sectionTitle('Your AI career report', 'Written by AI from your scores. Use it as a starting point.', P(4));
+    paragraph(ai.headline, 14, INK, 0, 'bold');
+    y += 6;
+    for (const p of ai.summary.split(/\n\s*\n/)) {
+      paragraph(p, 10, MUTED);
+      y += 6;
+    }
+    heading('Your strengths');
+    for (const s of ai.strengths) {
+      paragraph(s.title, 10.5, INK, 0, 'bold');
+      paragraph(s.detail, 10, MUTED);
+      y += 4;
+    }
+    heading('Room to grow');
+    for (const g of ai.growthAreas) {
+      paragraph(g.title, 10.5, INK, 0, 'bold');
+      paragraph(g.detail, 10, MUTED);
+      paragraph(`Try: ${g.tip}`, 10, P(4));
+      y += 4;
+    }
+    heading('Your personality');
+    paragraph(ai.personality, 10, MUTED);
+    heading('About your stream');
+    paragraph(ai.streamAdvice, 10, MUTED);
+    heading('Your top careers');
+    for (const c of ai.careers) {
+      paragraph(c.name, 10.5, INK, 0, 'bold');
+      paragraph(c.whyItFits, 10, MUTED);
+      for (const s of c.firstSteps) paragraph(`•  ${s}`, 10, INK, 10);
+      y += 4;
+    }
+    heading('Your plan');
+    for (const r of ai.roadmap) {
+      paragraph(r.period, 10.5, INK, 0, 'bold');
+      for (const a of r.actions) paragraph(`•  ${a}`, 10, INK, 10);
+      y += 4;
+    }
+    y += 4;
+    paragraph(ai.encouragement, 10.5, INK, 0, 'italic');
+    y += 18;
+  }
 
   // ---------- Next steps ----------
   const steps = [
