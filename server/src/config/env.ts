@@ -15,7 +15,7 @@ const schema = z.object({
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
   /**
    * Set when running behind reverse proxies so rate limits see the real client IP.
-   * true = 1 proxy; a number = that many proxies (e.g. 2 for Vercel -> Render).
+   * true = 1 proxy; a number = that many proxies in front of the app.
    */
   TRUST_PROXY: z
     .string()
@@ -29,6 +29,8 @@ const schema = z.object({
       return z.NEVER;
     }),
   COOKIE_SECURE: boolish.optional(),
+  /** Folder with the built React app. When set, the API also serves the frontend (single-container deploy). */
+  STATIC_DIR: z.string().trim().optional(),
   /** Gemini API key for AI reports (free tier works). Leave empty to turn the AI report off. */
   GEMINI_API_KEY: z.string().trim().optional(),
   AI_MODEL: z.string().trim().min(1).default('gemini-3.8-flash'),

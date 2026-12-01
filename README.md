@@ -156,7 +156,7 @@ career_matrix/
 │   │   ├── lib/                auth context, theme hook, PDF generator, section helpers
 │   │   ├── App.tsx             view state and login pop-up state
 │   │   └── styles.css          design tokens (light/dark) and styles
-│   ├── nginx.conf              production static server + /api proxy
+│   ├── nginx.conf.template     production static server + /api proxy (API_UPSTREAM, PORT)
 │   └── Dockerfile
 ├── server/                     Express API
 │   ├── prisma/
